@@ -1,0 +1,13 @@
+With _enriched_ JWT mode, Slurm-web agent generates tokens containing full POSIX
+identity claims (uid, gid, home directory, shell, supplementary groups). This
+mode is required for Slurm deployments that authenticate users based on identity
+information embedded in the JWT rather than local user accounts.
+
+This is particularly useful for:
+
+* *Managed Slurm environments* such as AWS Parallel Computing Service (PCS)
+* *Deployments where slurmrestd runs separately* from compute infrastructure
+* *Cloud environments* where local user accounts don't exist on the REST API server
+
+The enriched JWT format is part of mainline Slurm and allows `slurmrestd` to
+authenticate users without requiring them to exist on the local system.

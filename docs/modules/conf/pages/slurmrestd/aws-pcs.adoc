@@ -1,0 +1,216 @@
+= AWS Parallel Computing Service (PCS) Integration
+
+****
+This page describes how-to setup Slurm-web agent to connect to an AWS PCS
+cluster's Slurm REST API.
+
+xref:slurmrestd.adoc#slurmrestd-conf-options[< back to all `slurmrestd` setups]
+****
+
+== Overview
+
+AWS Parallel Computing Service (PCS) provides a managed Slurm environment with
+a REST API endpoint (`slurmrestd`). Unlike traditional Slurm deployments, PCS
+requires:
+
+* *Enriched JWT tokens* with full POSIX identity claims (uid, gid, home, shell)
+* *Signing key from AWS Secrets Manager* rather than a local file
+
+Slurm-web's `enriched` JWT mode is designed specifically for this use case.
+
+== Prerequisites
+
+* An active AWS PCS cluster with Slurm 25.05+
+* Network access to the PCS cluster's `slurmrestd` endpoint (port 6820)
+* IAM permissions to read the cluster's JWT signing key from Secrets Manager
+* AWS CLI configured on the agent host
+
+== Step 1: Gather PCS Cluster Information
+
+Retrieve your cluster details:
+
+[source,console]
+----
+$ aws pcs get-cluster \
+    --region us-east-1 \
+    --cluster-identifier pcs_xxxxxxxxxx
+----
+
+Note the following from the output:
+
+* `endpoints[type=SLURMRESTD].privateIpAddress` → slurmrestd IP address
+* `endpoints[type=SLURMRESTD].port` → slurmrestd port (typically 6820)
+* `slurmConfiguration.authKey.secretArn` → JWT signing key ARN
+* `slurmConfiguration.authKey.secretVersion` → Secret version
+
+== Step 2: Create Key Retrieval Script
+
+Create a script to retrieve the JWT signing key from Secrets Manager:
+
+[source,console]
+----
+# cat > /usr/local/bin/get-pcs-jwt-key.sh << 'EOF'
+#!/bin/bash
+# Retrieve PCS JWT signing key from AWS Secrets Manager
+
+AWS_REGION="${AWS_REGION:-us-east-1}"
+SECRET_ARN="${PCS_JWT_SECRET_ARN}"
+SECRET_VERSION="${PCS_JWT_SECRET_VERSION:-AWSCURRENT}"
+
+if [ -z "$SECRET_ARN" ]; then
+    echo "Error: PCS_JWT_SECRET_ARN not set" >&2
+    exit 1
+fi
+
+aws secretsmanager get-secret-value \
+    --region "$AWS_REGION" \
+    --secret-id "$SECRET_ARN" \
+    --version-stage "$SECRET_VERSION" \
+    --query 'SecretString' \
+    --output text | base64 --decode
+EOF
+
+# chmod +x /usr/local/bin/get-pcs-jwt-key.sh
+----
+
+Test the script:
+
+[source,console]
+----
+$ export PCS_JWT_SECRET_ARN="arn:aws:secretsmanager:us-east-1:123456789012:secret:pcs!slurm-secret-xxx"
+$ /usr/local/bin/get-pcs-jwt-key.sh | xxd | head
+----
+
+== Step 3: Configure Slurm-web Agent
+
+Edit [.path]#`/etc/slurm-web/agent.ini`#:
+
+[source,ini]
+----
+[service]
+cluster = my-pcs-cluster
+
+[slurmrestd]
+uri = http://10.0.1.100:6820
+auth = jwt
+jwt_mode = enriched
+jwt_user = ec2-user
+jwt_uid = 1000
+jwt_gid = 1000
+jwt_home = /home/ec2-user
+jwt_shell = /bin/bash
+jwt_key_cmd = /usr/local/bin/get-pcs-jwt-key.sh
+jwt_key_cmd_timeout = 30
+jwt_lifespan = 3600
+----
+
+IMPORTANT: Replace the `uri`, `jwt_user`, `jwt_uid`, and `jwt_gid` values with
+your actual PCS cluster endpoint and user identity.
+
+== Step 4: Set Environment Variables
+
+The key retrieval script requires environment variables. Add them to the
+systemd service or shell profile:
+
+[source,console]
+----
+# For systemd service
+$ sudo systemctl edit slurm-web-agent
+
+[Service]
+Environment="PCS_JWT_SECRET_ARN=arn:aws:secretsmanager:us-east-1:123456789012:secret:pcs!slurm-secret-xxx"
+Environment="AWS_REGION=us-east-1"
+----
+
+Or for manual testing:
+
+[source,console]
+----
+$ export PCS_JWT_SECRET_ARN="arn:aws:secretsmanager:..."
+$ export AWS_REGION="us-east-1"
+----
+
+== Step 5: Test Connection
+
+Restart the agent and verify connectivity:
+
+[source,console]
+----
+$ sudo systemctl restart slurm-web-agent
+$ curl http://localhost:5012/v6.0.0/ping
+----
+
+You should see cluster information in the response.
+
+== IAM Permissions
+
+The EC2 instance or IAM role running Slurm-web agent needs the following
+permissions:
+
+[source,json]
+----
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Action": "secretsmanager:GetSecretValue",
+            "Resource": "arn:aws:secretsmanager:*:*:secret:pcs!slurm-secret-*"
+        }
+    ]
+}
+----
+
+== Troubleshooting
+
+=== "Protocol authentication error"
+
+This error indicates the JWT is rejected by `slurmrestd`. Common causes:
+
+* *Wrong signing key*: Verify the secret ARN and version are correct
+* *Invalid identity*: The uid/gid must correspond to a valid user on the cluster
+* *Expired token*: Check system time synchronization
+
+=== "jwt_key_cmd failed with exit code 255"
+
+AWS CLI errors. Check:
+
+* IAM permissions for Secrets Manager access
+* AWS CLI is installed and configured
+* Network access to AWS APIs (HTTPS outbound)
+
+=== "Connection refused" to slurmrestd
+
+* Verify the agent is in the same VPC as the PCS cluster
+* Check security group allows outbound to port 6820
+* Confirm the slurmrestd endpoint IP is correct
+
+== Architecture Reference
+
+----
+┌─────────────────────────────────────────────────────────────┐
+│                    Slurm-web Agent Host                      │
+│                                                              │
+│  ┌──────────────────┐    ┌──────────────────────────────┐   │
+│  │  Slurm-web       │    │  get-pcs-jwt-key.sh          │   │
+│  │  Agent           │───▶│  (retrieves key from         │   │
+│  │                  │    │   Secrets Manager)           │   │
+│  └────────┬─────────┘    └──────────────────────────────┘   │
+│           │                                                  │
+│           │ Enriched JWT                                     │
+│           │ (uid, gid, home, shell, gids)                   │
+│           ▼                                                  │
+└───────────┼──────────────────────────────────────────────────┘
+            │
+            │ HTTP :6820
+            ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    AWS PCS Cluster                           │
+│                                                              │
+│  ┌──────────────────┐                                       │
+│  │  slurmrestd      │                                       │
+│  │  (validates JWT  │                                       │
+│  │   with authKey)  │                                       │
+│  └──────────────────┘                                       │
+└─────────────────────────────────────────────────────────────┘
+----

@@ -16,13 +16,18 @@ WARNING: The *local* authentication method is deprecated because it requires to
 run `slurmrestd` as _slurm_ system user which is not supported anymore in Slurm
 ≥ 25.05. It is recommended to use default *jwt* authentication method.
 
-Slurm-web also supports two tokens management modes for JWT authentication:
+Slurm-web supports three tokens management modes for JWT authentication:
 
 * *auto*: Slurm-web agent has access to a copy of Slurm JWT signing key. It
-  generates tokens automatically with a short lifespan when required.
+  generates tokens automatically with a short lifespan when required. Tokens
+  contain only the basic `sun` (username) claim.
 * *static*: Token is generated manually by the administrator and set in agent
   configuration. This implies generating tokens with a long lifespan to avoid
   updating the token too often.
+* *enriched*: Slurm-web agent generates tokens with full POSIX identity claims
+  (uid, gid, home, shell, supplementary groups). This mode is required for
+  managed Slurm environments like AWS Parallel Computing Service (PCS) where
+  users don't exist locally on the REST API server.
 
 [[slurmrestd-conf-options]]
 
@@ -41,18 +46,35 @@ All supported configuration are listed in the table below:
 |-
 ^|xref:slurmrestd/unix-local.adoc[📖 Read]
 
-.4+|JWT
+.6+|JWT
 |auto
 ^|xref:slurmrestd/unix-jwt-auto.adoc[📖 Read]
 
 |static
 ^|xref:slurmrestd/unix-jwt-static.adoc[📖 Read]
 
-.2+|TCP/IP
+.3+|TCP/IP
 |auto
 ^|xref:slurmrestd/inet-jwt-auto.adoc[📖 Read]
 
 |static
 ^|xref:slurmrestd/inet-jwt-static.adoc[📖 Read]
+
+|enriched
+^|xref:slurmrestd/inet-jwt-enriched.adoc[📖 Read]
+
+|===
+
+=== Cloud & Managed Environments
+
+For managed Slurm environments where the signing key is stored externally:
+
+[cols="2,3,1",width=70%]
+|===
+|Environment|Description|
+
+|AWS PCS
+|AWS Parallel Computing Service with Secrets Manager integration
+^|xref:slurmrestd/aws-pcs.adoc[📖 Read]
 
 |===

@@ -1,0 +1,83 @@
+= Slurmrestd Access
+
+****
+This page describes how-to setup Slurm `slurmrestd` service and Slurm-web agent
+with:
+
+* *TCP/IP* socket,
+* *JWT* authentication,
+* *enriched* token management mode.
+
+This mode is designed for managed Slurm environments like AWS Parallel Computing
+Service (PCS) where the signing key is stored externally and users don't exist
+locally on the agent system.
+
+xref:slurmrestd.adoc#slurmrestd-conf-options[< back to all `slurmrestd` setups]
+****
+
+include::partial$intro-jwt-enriched.adoc[]
+
+== Prerequisites
+
+Before configuring enriched JWT mode, ensure you have:
+
+* Access to the JWT signing key (either as a file or via a secret manager)
+* The POSIX identity information (uid, gid) for the user you want to authenticate as
+* Network connectivity from the agent to the `slurmrestd` endpoint
+
+== Setup Agent
+
+:slurmrestd_uri: http://slurmrestd-host:6820
+
+include::partial$agent-jwt-enriched.adoc[]
+
+:!slurmrestd_uri:
+
+== Test Access
+
+include::partial$slurmrestd-test.adoc[]
+
+== Restart agent
+
+include::partial$agent-restart.adoc[]
+
+== Troubleshooting
+
+=== "Protocol authentication error"
+
+This error from `slurmrestd` typically indicates:
+
+* The JWT signing key is incorrect
+* The token claims don't match a valid user
+* The uid/gid values are invalid for the target cluster
+
+Verify your configuration:
+
+[source,console]
+----
+# Test key retrieval (if using jwt_key_cmd)
+$ /usr/local/bin/get-jwt-key.sh | xxd | head
+
+# Check agent logs for JWT generation
+$ journalctl -u slurm-web-agent -f
+----
+
+=== "jwt_key_cmd failed"
+
+Check that:
+
+* The command exists and is executable
+* Required environment variables are set
+* The command completes within the timeout period
+* IAM permissions (for cloud secret managers) are correctly configured
+
+=== Token Renewal
+
+Tokens are automatically renewed when they are within 60 seconds of expiration.
+You should see log messages like:
+
+----
+INFO:slurmweb.slurmrestd.auth:Renewing JWT for authentication to slurmrestd
+----
+
+If tokens are expiring too quickly, increase `jwt_lifespan` in your configuration.

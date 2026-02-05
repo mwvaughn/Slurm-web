@@ -1,0 +1,139 @@
+In _enriched_ mode, Slurm-web generates JWT tokens with full POSIX identity
+claims. The signing key can be provided either as a file or retrieved
+dynamically via a command.
+
+=== Option A: Key from File
+
+If you have the JWT signing key available as a file:
+
+[source,console]
+----
+# cp /path/to/jwt_signing.key /var/lib/slurm-web/slurmrestd.key
+# chown slurm-web:slurm-web /var/lib/slurm-web/slurmrestd.key
+# chmod 0400 /var/lib/slurm-web/slurmrestd.key
+----
+
+ifdef::slurmrestd_uri[]
+Edit Slurm-web agent configuration file [.path]#`/etc/slurm-web/agent.ini`#:
+
+[source,ini,subs="+attributes"]
+----
+[slurmrestd]
+uri={slurmrestd_uri}
+jwt_mode=enriched
+jwt_user=myuser
+jwt_uid=1000
+jwt_gid=1000
+jwt_key=/var/lib/slurm-web/slurmrestd.key
+----
+endif::[]
+
+=== Option B: Key from Command (Recommended for Cloud)
+
+For cloud environments where the signing key is stored in a secret manager
+(e.g., AWS Secrets Manager, HashiCorp Vault), use `jwt_key_cmd` to retrieve
+the key dynamically:
+
+ifdef::slurmrestd_uri[]
+[source,ini,subs="+attributes"]
+----
+[slurmrestd]
+uri={slurmrestd_uri}
+jwt_mode=enriched
+jwt_user=myuser
+jwt_uid=1000
+jwt_gid=1000
+jwt_key_cmd=/usr/local/bin/get-jwt-key.sh
+jwt_key_cmd_timeout=30
+----
+endif::[]
+
+The command must output the raw signing key to stdout. Example script for AWS
+Secrets Manager:
+
+[source,bash]
+----
+#!/bin/bash
+aws secretsmanager get-secret-value \
+    --secret-id "$SECRET_ARN" \
+    --query 'SecretString' \
+    --output text | base64 --decode
+----
+
+=== POSIX Identity Configuration
+
+The enriched JWT requires POSIX identity information. You can either:
+
+1. *Specify explicitly* in configuration (recommended for cloud):
++
+[source,ini]
+----
+jwt_uid=1000
+jwt_gid=1000
+jwt_home=/home/myuser
+jwt_shell=/bin/bash
+jwt_gecos=My User
+jwt_gids=1001,1002
+----
+
+2. *Resolve from local system*: If `jwt_uid` is not set, Slurm-web will look up
+   the identity for `jwt_user` from the local system using standard POSIX calls.
+
+NOTE: When using explicit identity, `jwt_gid` is required if `jwt_uid` is set.
+Optional fields (`jwt_home`, `jwt_shell`, `jwt_gecos`, `jwt_gids`) have sensible
+defaults.
+
+=== Configuration Reference
+
+[cols="1,1,3"]
+|===
+|Parameter |Default |Description
+
+|`jwt_mode`
+|`auto`
+|Set to `enriched` for enriched JWT mode
+
+|`jwt_user`
+|`slurm`
+|Username included in the `sun` claim
+
+|`jwt_uid`
+|_(none)_
+|POSIX user ID for the `uid` claim
+
+|`jwt_gid`
+|_(none)_
+|POSIX primary group ID for the `gid` claim
+
+|`jwt_home`
+|`/home/<jwt_user>`
+|Home directory for the `id.dir` claim
+
+|`jwt_shell`
+|`/bin/bash`
+|Default shell for the `id.shell` claim
+
+|`jwt_gecos`
+|`<jwt_user>`
+|User comment for the `id.gecos` claim
+
+|`jwt_gids`
+|`[]`
+|Supplementary group IDs for the `id.gids` claim
+
+|`jwt_key`
+|`/var/lib/slurm-web/slurmrestd.key`
+|Path to JWT signing key file
+
+|`jwt_key_cmd`
+|_(none)_
+|Command to retrieve signing key (takes precedence over `jwt_key`)
+
+|`jwt_key_cmd_timeout`
+|`30`
+|Timeout in seconds for `jwt_key_cmd` execution
+
+|`jwt_lifespan`
+|`3600`
+|Token validity duration in seconds
+|===
