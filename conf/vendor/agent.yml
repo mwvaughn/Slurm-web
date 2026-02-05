@@ -88,8 +88,10 @@ slurmrestd:
     choices:
     - auto
     - static
+    - enriched
     doc: |
-      Slurmrestd JWT authentication mode, either _auto_ or _static_.
+      Slurmrestd JWT authentication mode, either _auto_, _static_, or
+      _enriched_.
 
       In _auto_ mode, Slurm-web agent generates tokens with the signature key
       specified in `jwt_key`. The tokens have a limited lifespan as defined with
@@ -98,6 +100,12 @@ slurmrestd:
 
       In _static_ mode, Slurm-web simply use the token provided with
       `jwt_token`.
+
+      In _enriched_ mode, Slurm-web generates tokens with full POSIX identity
+      claims (uid, gid, home, shell, gecos, supplementary groups). This mode
+      is required for Slurm deployments that need extended identity information,
+      such as AWS PCS. The signing key can be provided via `jwt_key` file or
+      dynamically via `jwt_key_cmd` command.
 
       This parameter is used only when `auth` is _jwt_.
   jwt_user:
@@ -136,6 +144,82 @@ slurmrestd:
 
       This parameter is used only when `auth` is _jwt_ and `jwt_mode` is
       _static_.
+  jwt_key_cmd:
+    type: str
+    doc: |
+      Command to execute to retrieve the JWT signing key. The command's stdout
+      is used as the key. This allows integration with secret management systems
+      like AWS Secrets Manager, HashiCorp Vault, etc.
+
+      Example for AWS Secrets Manager:
+        aws secretsmanager get-secret-value --secret-id <arn> --query SecretString --output text
+
+      This parameter is used only when `auth` is _jwt_ and `jwt_mode` is
+      _enriched_. If both `jwt_key` and `jwt_key_cmd` are configured,
+      `jwt_key_cmd` takes precedence.
+    ex: aws secretsmanager get-secret-value --secret-id my-secret --query SecretString --output text
+  jwt_key_cmd_timeout:
+    type: int
+    default: 30
+    doc: |
+      Timeout in seconds for the jwt_key_cmd command execution.
+
+      This parameter is used only when `jwt_key_cmd` is configured.
+  jwt_uid:
+    type: int
+    doc: |
+      Explicit POSIX user ID for enriched JWT tokens. When specified, the
+      identity is taken from configuration rather than local system lookup.
+
+      This parameter is used only when `jwt_mode` is _enriched_.
+    ex: 1000
+  jwt_gid:
+    type: int
+    doc: |
+      Explicit POSIX primary group ID for enriched JWT tokens. Required when
+      `jwt_uid` is specified.
+
+      This parameter is used only when `jwt_mode` is _enriched_ and `jwt_uid`
+      is set.
+    ex: 1000
+  jwt_home:
+    type: str
+    doc: |
+      Explicit home directory for enriched JWT tokens. Defaults to
+      /home/<jwt_user> when using explicit identity configuration.
+
+      This parameter is used only when `jwt_mode` is _enriched_ and `jwt_uid`
+      is set.
+    ex: /home/pcs-admin
+  jwt_shell:
+    type: str
+    default: /bin/bash
+    doc: |
+      Explicit default shell for enriched JWT tokens.
+
+      This parameter is used only when `jwt_mode` is _enriched_ and `jwt_uid`
+      is set.
+  jwt_gecos:
+    type: str
+    doc: |
+      Explicit GECOS field (user comment) for enriched JWT tokens. Defaults to
+      the jwt_user value when using explicit identity configuration.
+
+      This parameter is used only when `jwt_mode` is _enriched_ and `jwt_uid`
+      is set.
+    ex: PCS Admin User
+  jwt_gids:
+    type: list
+    content: int
+    default: []
+    doc: |
+      Explicit list of supplementary group IDs for enriched JWT tokens.
+
+      This parameter is used only when `jwt_mode` is _enriched_ and `jwt_uid`
+      is set.
+    ex:
+    - 1001
+    - 1002
   version:
     type: str
     deprecated:
